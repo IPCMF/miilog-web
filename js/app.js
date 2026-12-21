@@ -6,8 +6,8 @@ import {
 } from './stats.js';
 
 const C = {
-  bg: '#0D1117', surface: '#161D27', surface2: '#1F2833', chip: '#1A2330', chipText: '#9FD4FF', text: '#E6EDF3',
-  dim: '#8B97A6', off: '#2A3442', green: '#3FD07A', amber: '#FFB547', red: '#FF6B6B', blue: '#4DA3FF',
+  bg: '#141415', surface: '#19191B', surface2: '#232325', chip: '#232325', chipText: '#EDEDED', text: '#EDEDED',
+  dim: '#A1A1A6', off: '#34343A', green: '#4CC38A', amber: '#F0A43A', red: '#E5484D', blue: '#5B9BE6',
 };
 const CLUTCH = '#9FD4FF';
 const mpgColor = v => (v <= 0 ? C.dim : v < 30 ? C.red : v < 45 ? C.amber : C.green);
@@ -199,7 +199,7 @@ function tile(title, value, unit, sub, accent = C.text, onclick, meter) {
     h('div', { class: 'tile-val' }, h('span', { style: { color: accent } }, value), unit ? h('small', {}, ' ' + unit) : null),
     h('div', { class: 'grow' }));
   if (meter != null) {
-    const lit = accent === C.text ? C.blue : accent;
+    const lit = accent === C.text ? C.green : accent;
     t.append(h('div', { class: 'meter' }, h('b', {}, 'E'),
       h('div', { class: 'segs' }, [...Array(10)].map((_, i) => h('i', { style: { background: meter * 10 > i + 0.25 ? lit : C.surface2 } }))), h('b', {}, 'F')));
   }
@@ -328,9 +328,9 @@ function healthTrendCard() {
   const last = data.trips.find(t => t.ins?.levels)?.ins.levels;
   const worst = last ? ['CHECK', 'WATCH', 'GOOD'].find(l => Object.values(last).includes(l)) : null;
   return infoCard('Car health over time', worst === 'GOOD' ? 'All normal' : worst === 'WATCH' ? 'Keep an eye' : worst === 'CHECK' ? 'Worth checking' : null,
-    spark('Battery after parking', pick('restV'), v => v.toFixed(2) + ' V', [12.35, 13.2], C.blue),
-    spark('Fuel trim', pick('trimAvg'), v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%', [-8, 8], '#9FD4FF'),
-    spark('Warm-up to 80°C', pick('warmUpMin'), v => v.toFixed(1) + ' min', [0, 15], C.amber),
+    spark('Battery after parking', pick('restV'), v => v.toFixed(2) + ' V', [12.35, 13.2], C.dim),
+    spark('Fuel trim', pick('trimAvg'), v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%', [-8, 8], C.dim),
+    spark('Warm-up to 80°C', pick('warmUpMin'), v => v.toFixed(1) + ' min', [0, 15], C.dim),
     h('p', { class: 'dim small' }, 'One point per drive, oldest on the left. The green band is normal.'));
 }
 
@@ -347,7 +347,7 @@ function tempCard(pts) {
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'scatter' });
   for (let k = 0; k <= 3; k++) svg.append(s('line', { x1: 0, x2: W, y1: (H * k) / 3, y2: (H * k) / 3, stroke: C.surface2 }));
   for (const p of pts) svg.append(s('circle', { cx: px(p.outsideC), cy: py(p.mpg), r: Math.min(3.5 + Math.sqrt(p.miles), 9), fill: mpgColor(p.mpg), 'fill-opacity': 0.85 }));
-  if (enough) svg.append(s('line', { x1: px(T0), y1: py(my + b * (T0 - mx)), x2: px(T1), y2: py(my + b * (T1 - mx)), stroke: C.chipText, 'stroke-width': 2, 'stroke-dasharray': '8 6' }));
+  if (enough) svg.append(s('line', { x1: px(T0), y1: py(my + b * (T0 - mx)), x2: px(T1), y2: py(my + b * (T1 - mx)), stroke: C.dim, 'stroke-width': 2, 'stroke-dasharray': '8 6' }));
   return infoCard('MPG and outside temperature', null, svg,
     h('div', { class: 'axis' }, h('span', {}, tmin.toFixed(0) + '°C'), h('span', {}, 'outside (approx.) · ' + M0.toFixed(0) + '–' + M1.toFixed(0) + ' mpg'), h('span', {}, tmax.toFixed(0) + '°C')),
     h('p', { class: 'dim small' }, !enough ? 'Each dot is a drive, sized by distance. Once there are drives across a wider range of temperatures, this shows how much the cold costs you.'
@@ -573,7 +573,7 @@ function overlapFocus(s, i) {
 
 // ---------------- trip extras (from the phone's Insights) ----------------
 
-const GEAR_COLORS = ['#FF6B6B', '#FFB547', '#9FD4FF', '#4DA3FF', '#3FD07A'];
+const GEAR_STEPS = ['#3A3A3F', '#4A4A50', '#5D5D64', '#74747B', '#8E8E95'];
 const ordinal = g => ['1st', '2nd', '3rd', '4th', '5th'][g - 1] || g + 'th';
 
 function healthRow(name, value, note, level) {
@@ -614,11 +614,12 @@ function tripExtras(t) {
   }
   const g = ins.gears;
   const total = g ? g.secs.reduce((a, b) => a + b, 0) : 0;
+  const topG = g ? g.secs.indexOf(Math.max(...g.secs)) : -1;
   if (g && total > 30) {
     const top = g.secs.indexOf(Math.max(...g.secs)) + 1;
     out.push(infoCard('Gears', 'Mostly ' + ordinal(top),
-      h('div', { class: 'gearbar' }, g.secs.map((x, i) => x > 0 ? h('i', { style: { flex: x, background: GEAR_COLORS[i] }, title: ordinal(i + 1) }) : null)),
-      h('div', { class: 'gears' }, g.secs.map((x, i) => h('div', {}, h('b', { style: { color: GEAR_COLORS[i] } }, ordinal(i + 1)), h('span', {}, ((x / total) * 100).toFixed(0) + '%')))),
+      h('div', { class: 'gearbar' }, g.secs.map((x, i) => x > 0 ? h('i', { style: { flex: x, background: i === topG ? C.green : GEAR_STEPS[i] }, title: ordinal(i + 1) }) : null)),
+      h('div', { class: 'gears' }, g.secs.map((x, i) => h('div', {}, h('b', { style: { color: i === topG ? C.green : C.dim } }, ordinal(i + 1)), h('span', {}, ((x / total) * 100).toFixed(0) + '%')))),
       g.avgUpshiftRpm != null ? h('p', { class: 'dim small' }, `Changed up at about ${Math.round(g.avgUpshiftRpm).toLocaleString('en-GB')} rpm on average (${g.upshifts} changes).`) : null));
   }
   const others = (ins.sameRoute || []).map(id => data.trips.find(x => x.id === id)).filter(Boolean);

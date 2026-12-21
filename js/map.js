@@ -171,8 +171,8 @@ export class TripMap {
         const s = this.spots[i], [x, y] = this._screen(s.x, s.y), on = this.spotFocus === i;
         const r = 6 + 18 * Math.sqrt(s.w / max);
         c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
-        c.fillStyle = on ? 'rgba(159,212,255,.75)' : 'rgba(255,181,71,.42)'; c.fill();
-        c.lineWidth = 1.5; c.strokeStyle = on ? '#9FD4FF' : '#FFB547'; c.stroke();
+        c.fillStyle = on ? 'rgba(237,237,237,.75)' : 'rgba(240,164,58,.42)'; c.fill();
+        c.lineWidth = 1.5; c.strokeStyle = on ? '#EDEDED' : '#F0A43A'; c.stroke();
       }
     }
     const P = this.pts; if (P.length < 2) return;
@@ -189,8 +189,8 @@ export class TripMap {
     }
     const s = this.sel;
     if (s != null && xy[s]) {
-      c.beginPath(); c.arc(xy[s][0], xy[s][1], 8, 0, Math.PI * 2); c.fillStyle = '#0D1117'; c.fill();
-      c.beginPath(); c.arc(xy[s][0], xy[s][1], 5.5, 0, Math.PI * 2); c.fillStyle = '#E6EDF3'; c.fill();
+      c.beginPath(); c.arc(xy[s][0], xy[s][1], 8, 0, Math.PI * 2); c.fillStyle = '#141415'; c.fill();
+      c.beginPath(); c.arc(xy[s][0], xy[s][1], 5.5, 0, Math.PI * 2); c.fillStyle = '#EDEDED'; c.fill();
     }
   }
 }
