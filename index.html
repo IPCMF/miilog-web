@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0D1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MiiLog">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://tile.openstreetmap.org data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>MiiLog</title>
+</head>
+<body>
+<main id="app"><div class="page"><p class="dim pad">Loading…</p></div></main>
+<nav id="nav" hidden>
+  <a href="#/trips" data-tab="trips"><span class="nav-ico">☰</span>Trips</a>
+  <a href="#/" data-tab="dash"><span class="nav-ico">⌂</span>Dashboard</a>
+  <a href="#" id="forget" class="nav-forget" title="Remove the key from this device"><span class="nav-ico">⎋</span>Forget</a>
+</nav>
+<div id="toast" role="status"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
