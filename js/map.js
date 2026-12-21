@@ -19,6 +19,7 @@ export class TripMap {
     el.append(this.tiles, this.over, attr);
     this.z = 12; this.cx = 0.5; this.cy = 0.5;
     this.pts = []; this.colors = []; this.joined = []; this.focus = null; this.sel = null;
+    this.spots = []; this.spotFocus = null;
     this.pointers = new Map();
     this._bind();
     this.ro = new ResizeObserver(() => this._resize()); this.ro.observe(el);
@@ -34,6 +35,22 @@ export class TripMap {
     this.fit(this.pts.filter(Boolean), 40, false);
   }
   setFocus(range) { this.focus = range; this.draw(); }
+
+  /** Circles sized by weight (e.g. idling minutes): [{lat, lon, w}]. */
+  setSpots(spots) {
+    this.spots = spots.map(s => ({ x: mx(s.lon), y: my(s.lat), w: s.w }));
+    this._fitSpots();
+  }
+  focusSpot(i) {
+    this.spotFocus = i;
+    if (i == null) { this._fitSpots(); return; }
+    const s = this.spots[i]; this.cx = s.x; this.cy = s.y; this.z = Math.max(this.z, 15.5); this.touched = true; this.draw();
+  }
+  _fitSpots() {
+    const p = this.spots.slice(0, 12).map(s => [s.x, s.y]);
+    if (p.length === 1) { this.cx = p[0][0]; this.cy = p[0][1]; this.z = 15; this.draw(); }
+    else this.fit(p, 50);
+  }
   setSelected(i) { this.sel = i; this.draw(); }
 
   /** Zooms to the given sample range (or the whole route). */
@@ -58,6 +75,7 @@ export class TripMap {
     this.w = r.width; this.h = r.height; this.dpr = window.devicePixelRatio || 1;
     for (const c of [this.tiles, this.over]) { c.width = Math.round(this.w * this.dpr); c.height = Math.round(this.h * this.dpr); }
     if (!this.touched && this.pts.length) this.fit(this.pts.filter(Boolean), 40, false);
+    else if (!this.touched && this.spots.length) this._fitSpots();
     this.draw();
   }
 
@@ -147,6 +165,16 @@ export class TripMap {
     const c = this.over.getContext('2d'), dpr = this.dpr;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, this.w, this.h);
+    if (this.spots.length) {
+      const max = Math.max(...this.spots.map(s => s.w));
+      for (let i = this.spots.length - 1; i >= 0; i--) {
+        const s = this.spots[i], [x, y] = this._screen(s.x, s.y), on = this.spotFocus === i;
+        const r = 6 + 18 * Math.sqrt(s.w / max);
+        c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+        c.fillStyle = on ? 'rgba(159,212,255,.75)' : 'rgba(255,181,71,.42)'; c.fill();
+        c.lineWidth = 1.5; c.strokeStyle = on ? '#9FD4FF' : '#FFB547'; c.stroke();
+      }
+    }
     const P = this.pts; if (P.length < 2) return;
     const xy = P.map(p => (p ? this._screen(p[0], p[1]) : null));
     const f = this.focus;

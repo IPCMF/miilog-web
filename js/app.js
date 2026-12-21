@@ -15,7 +15,6 @@ const scoreColor = v => (v >= 80 ? C.green : v >= 60 ? C.amber : C.red);
 const grade = v => (v >= 90 ? 'Excellent' : v >= 80 ? 'Great' : v >= 70 ? 'Good' : v >= 60 ? 'Fair' : 'Needs work');
 
 const $app = document.getElementById('app');
-const $nav = document.getElementById('nav');
 let key = null, data = null, syncedAt = null, loadedAt = 0;
 const tripCache = new Map();
 let period = PERIODS.find(p => p.id === localStorage.getItem('period')) || PERIODS[0];
@@ -75,24 +74,52 @@ async function tripSamples(t) {
   return tripCache.get(t.file);
 }
 
-// ---------------- routing ----------------
+// ---------------- page & sheet ----------------
+// One page: overview + insights + trips. A trip or day opens in a sheet over it (#/trip/<id>, #/day/<ms>).
+
+const $sheet = document.getElementById('sheet');
+const $sheetBody = document.getElementById('sheet-body');
+const $sheetTitle = document.getElementById('sheet-title');
+let pageCleanup = [];
+let openedFromPage = false;
 
 function route() {
-  cleanup.forEach(f => f()); cleanup = [];
-  window.scrollTo(0, 0);
   const hsh = location.hash;
   let m;
-  $nav.querySelectorAll('a[data-tab]').forEach(a => a.classList.toggle('on', (a.dataset.tab === 'trips') === /^#\/(trips|trip|day)/.test(hsh)));
-  if ((m = hsh.match(/^#\/trip\/(\d+)/))) return tripView(+m[1]);
-  if ((m = hsh.match(/^#\/day\/(\d+)/))) return dayView(+m[1]);
-  if (hsh.startsWith('#/trips')) return tripsView();
-  return dashboardView();
+  if ((m = hsh.match(/^#\/trip\/(\d+)/))) return openSheet(() => tripView(+m[1]));
+  if ((m = hsh.match(/^#\/day\/(\d+)/))) return openSheet(() => dayView(+m[1]));
+  closeSheet();
 }
 
-// ---------------- dashboard ----------------
+function openSheet(render) {
+  cleanup.forEach(f => f()); cleanup = [];
+  if ($sheet.hidden) { $sheet.hidden = false; document.body.classList.add('sheet-open'); }
+  $sheet.querySelector('.sheet-panel').scrollTop = 0;
+  render();
+}
+function closeSheet() {
+  if ($sheet.hidden) return;
+  cleanup.forEach(f => f()); cleanup = [];
+  $sheet.hidden = true; document.body.classList.remove('sheet-open');
+  $sheetBody.replaceChildren();
+}
+function leaveSheet() {
+  if (openedFromPage) { openedFromPage = false; history.back(); } else location.hash = '#/';
+}
+
+function renderPage() {
+  pageCleanup.forEach(f => f()); pageCleanup = [];
+  document.getElementById('top').hidden = false;
+  document.getElementById('synced').textContent = syncedAt ? 'Synced ' + Fmt.date(syncedAt) : '';
+  const ov = h('section', { class: 'ov' });
+  renderOverview(ov);
+  $app.replaceChildren(h('div', { class: 'layout' }, ov, tripsPanel(), insightsSection()));
+}
+
+// ---------------- overview ----------------
 
 function dial(value, color, big) {
-  const d = 100, st = d * (big ? 0.045 : 0.075), r = d / 2 - st / 2 - (big ? 0 : 0), c = d / 2;
+  const d = 100, st = d * (big ? 0.045 : 0.075), r = d / 2 - st / 2, c = d / 2;
   const start = 135, sweep = 270, frac = Math.max(0, Math.min(1, value / 100));
   const pt = (ang, rad) => [c + rad * Math.cos((ang * Math.PI) / 180), c + rad * Math.sin((ang * Math.PI) / 180)];
   const arc = (a0, a1) => { const [x0, y0] = pt(a0, r), [x1, y1] = pt(a1, r); return `M${x0} ${y0} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`; };
@@ -120,58 +147,48 @@ function categories(o) {
   ];
 }
 
-function cyclePeriod() {
-  period = PERIODS[(PERIODS.indexOf(period) + 1) % PERIODS.length];
-  localStorage.setItem('period', period.id);
-  toast('Showing: ' + data.displayLabel(period));
-  dashboardView(true);
+function periodChips(el) {
+  return h('div', { class: 'periods', role: 'tablist' }, PERIODS.map(p =>
+    h('button', { class: 'pchip' + (p === period ? ' on' : ''), role: 'tab', 'aria-selected': String(p === period),
+      onclick: () => { period = p; localStorage.setItem('period', p.id); renderOverview(el); } }, p.label)));
 }
 
-function statusRow() {
-  const ago = syncedAt ? 'Synced ' + Fmt.date(syncedAt) : 'Synced';
-  return h('div', { class: 'status' },
-    h('span', { class: 'dot', style: { background: C.green } }),
-    h('span', { class: 'status-label' }, ago),
-    h('span', { class: 'grow' }),
-    h('button', { class: 'icon-btn', title: 'Reload', 'aria-label': 'Reload', onclick: () => refresh(true) }, '↻'));
-}
-
-function dashboardView(keepScroll) {
-  if (!keepScroll) window.scrollTo(0, 0);
+function renderOverview(el) {
   const label = data.displayLabel(period);
   const sum = data.scoreSummary(period);
   const tot = data.totalsSince(data.sinceMs(period));
   const fuel = data.fuelSummary(period);
 
-  const panel = h('section', { class: 'card score', onclick: cyclePeriod },
-    h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Driving score'), h('span', { class: 'chip' }, label)));
-  if (!sum.overall) panel.append(h('div', { class: 'empty' }, 'No drives in this period yet.'));
+  const hero = h('div', { class: 'card hero' });
+  if (!sum.overall) hero.append(h('div', { class: 'empty' }, `No drives in “${label}” yet.`));
   else {
     const o = sum.overall, col = scoreColor(o.total);
-    panel.append(
-      h('div', { class: 'score-main' },
-        h('div', { class: 'big-dial' }, dial(o.total, col, true),
-          h('div', { class: 'big-dial-text' }, h('div', { class: 'big-num' }, o.total.toFixed(0)), h('div', { style: { color: col }, class: 'grade' }, grade(o.total)))),
+    hero.append(
+      h('div', { class: 'hero-dial' }, dial(o.total, col, true),
+        h('div', { class: 'big-dial-text' }, h('div', { class: 'big-num' }, o.total.toFixed(0)),
+          h('div', { style: { color: col }, class: 'grade' }, grade(o.total)), h('div', { class: 'dial-cap' }, 'driving score'))),
+      h('div', { class: 'hero-side' },
         h('div', { class: 'facts' },
-          fact(String(sum.trips), sum.trips === 1 ? 'drive' : 'drives', C.text),
+          fact(sum.mpg != null ? sum.mpg.toFixed(1) : '--', 'mpg', sum.mpg != null ? mpgColor(sum.mpg) : C.text),
           fact(Fmt.miles(sum.miles), 'miles', C.text),
-          fact(sum.mpg != null ? sum.mpg.toFixed(1) : '--', 'mpg', sum.mpg != null ? mpgColor(sum.mpg) : C.text))),
-      h('div', { class: 'cats' }, categories(o).map(([n, v]) =>
-        h('div', { class: 'cat' }, h('div', { class: 'cat-dial' }, dial(v, scoreColor(v), false), h('span', {}, v.toFixed(0))), h('div', { class: 'cat-name' }, n)))));
+          fact(String(sum.trips), sum.trips === 1 ? 'drive' : 'drives', C.text)),
+        h('div', { class: 'bars' }, categories(o).map(([n, v]) => h('div', { class: 'bar' },
+          h('span', { class: 'bar-name' }, n),
+          h('span', { class: 'bar-track' }, h('i', { style: { width: Math.max(2, Math.min(100, v)) + '%', background: scoreColor(v) } })),
+          h('span', { class: 'bar-val' }, v.toFixed(0)))))));
   }
 
   const rangeAccent = (fuel.rangeMiles ?? 999) < 40 ? C.red : fuel.trusted ? C.green : C.text;
   const meter = fuel.fuelLeftL != null ? Math.max(0, Math.min(1, fuel.fuelLeftL / fuel.tank)) : null;
   const tiles = h('div', { class: 'tiles' },
     tile('Miles to empty', fuel.rangeMiles != null ? Fmt.miles(fuel.rangeMiles) : '--', 'mi',
-      fuel.rangeMiles == null ? 'Fill up once to start' : '', rangeAccent, cyclePeriod, meter),
-    tile('Fuel cost', Fmt.money(tot.cost), '', '', C.text, cyclePeriod),
-    tile('Miles driven', Fmt.miles(tot.miles), 'mi', '', C.text, cyclePeriod),
+      fuel.rangeMiles == null ? 'Fill up once to start' : `at ${fuel.basisMpg.toFixed(0)} mpg`, rangeAccent, null, meter),
+    tile('Fuel cost', Fmt.money(tot.cost), '', label, C.text),
+    tile('Miles driven', Fmt.miles(tot.miles), 'mi', label, C.text),
     tile('Since fill-up', fuel.daysSinceFill != null ? String(fuel.daysSinceFill) : '--', fuel.daysSinceFill === 1 ? 'day' : 'days',
       fuel.costPerMilePence != null ? fuel.costPerMilePence.toFixed(1) + 'p per mile' : 'No fill-up logged yet'));
 
-  $app.replaceChildren(h('div', { class: 'page dash' }, statusRow(), panel, tiles,
-    h('p', { class: 'hint' }, 'Tap the score or a tile to change the period.')));
+  el.replaceChildren(periodChips(el), hero, tiles);
 }
 
 function fact(v, unit, color) { return h('div', { class: 'fact' }, h('span', { style: { color } }, v), h('small', {}, unit)); }
@@ -190,7 +207,7 @@ function tile(title, value, unit, sub, accent = C.text, onclick, meter) {
   return t;
 }
 
-// ---------------- trips list ----------------
+// ---------------- trips panel ----------------
 
 function thumb(pts) {
   const svg = s('svg', { viewBox: '0 0 84 84', class: 'thumb' });
@@ -211,32 +228,147 @@ function thumb(pts) {
 
 function tripCard(t, estimate) {
   const mpg = tripMpg(t, data.f);
-  return h('a', { class: 'card trip', href: '#/trip/' + t.id },
+  return h('a', { class: 'trip', href: '#/trip/' + t.id, onclick: () => { openedFromPage = $sheet.hidden || openedFromPage; } },
     thumb(parsePreview(t.preview)),
     h('div', { class: 'trip-body' },
       h('div', { class: 'trip-date' }, Fmt.date(t.start_ms)),
-      h('div', { class: 'dim' }, `${Fmt.dur(tripDuration(t))} · ${Fmt.miles(tripMiles(t))} mi`),
-      h('div', { class: 'trip-figs' }, h('span', { style: { color: mpgColor(mpg) } }, Fmt.mpg(mpg) + ' mpg'),
-        h('span', {}, Fmt.money(tripCost(t, data.f)) + (estimate ? ' est.' : '')))));
+      h('div', { class: 'dim' }, `${Fmt.dur(tripDuration(t))} · ${Fmt.miles(tripMiles(t))} mi`)),
+    h('div', { class: 'trip-figs' }, h('span', { style: { color: mpgColor(mpg) } }, Fmt.mpg(mpg), h('small', {}, ' mpg')),
+      h('span', { class: 'dim' }, Fmt.money(tripCost(t, data.f)) + (estimate ? ' est.' : ''))));
 }
 
-function tripsView() {
+const SHOW_TRIPS = 8;
+function tripsPanel() {
   const list = data.trips;
+  const panel = h('section', { class: 'card trips-panel' }, h('div', { class: 'sec-head' }, h('h2', {}, 'Trips'), h('span', { class: 'dim small' }, `${list.length} synced`)));
+  if (!list.length) { panel.append(h('p', { class: 'dim pad' }, 'No trips yet.')); return panel; }
   const lastFill = data.lastRefuel()?.t ?? 0;
-  const page = h('div', { class: 'page' }, h('div', { class: 'head' }, h('h1', {}, 'Trips')));
-  if (!list.length) { page.append(h('p', { class: 'dim pad' }, 'No trips yet.')); $app.replaceChildren(page); return; }
   const days = new Map();
   for (const t of list) { const d = dayStart(t.start_ms); if (!days.has(d)) days.set(d, []); days.get(d).push(t); }
-  page.append(h('div', { class: 'sub-head' }, 'By day'),
-    h('div', { class: 'days' }, [...days.entries()].sort((a, b) => b[0] - a[0]).map(([d, ts]) => {
-      const km = ts.reduce((a, t) => a + t.dist_km, 0), l = ts.reduce((a, t) => a + tripLitres(t, data.f), 0), mpg = mpgOf(km, l);
-      return h('a', { class: 'card day', href: '#/day/' + d },
-        h('div', { class: 'day-name' }, dayLabel(d)),
-        h('div', { class: 'dim small' }, `${ts.length} trip${ts.length === 1 ? '' : 's'} · ${Fmt.miles(km * MI_PER_KM)} mi`),
-        h('div', { class: 'day-mpg', style: { color: mpgColor(mpg) } }, Fmt.mpg(mpg) + ' mpg'));
-    })),
-    h('div', { class: 'list' }, list.map(t => tripCard(t, t.start_ms >= lastFill))));
-  $app.replaceChildren(page);
+  panel.append(h('div', { class: 'days' }, [...days.entries()].sort((a, b) => b[0] - a[0]).map(([d, ts]) => {
+    const km = ts.reduce((a, t) => a + t.dist_km, 0), l = ts.reduce((a, t) => a + tripLitres(t, data.f), 0), mpg = mpgOf(km, l);
+    return h('a', { class: 'day', href: '#/day/' + d, onclick: () => { openedFromPage = true; } },
+      h('div', { class: 'day-name' }, dayLabel(d)),
+      h('div', { class: 'dim small' }, `${ts.length} trip${ts.length === 1 ? '' : 's'} · ${Fmt.miles(km * MI_PER_KM)} mi`),
+      h('div', { class: 'day-mpg', style: { color: mpgColor(mpg) } }, Fmt.mpg(mpg) + ' mpg'));
+  })));
+  const ul = h('div', { class: 'list' });
+  let shown = Math.min(list.length, SHOW_TRIPS);
+  const more = h('button', { class: 'more' });
+  const draw = () => {
+    ul.replaceChildren(...list.slice(0, shown).map(t => tripCard(t, t.start_ms >= lastFill)));
+    more.hidden = shown >= list.length; more.textContent = `Show all ${list.length} trips`;
+  };
+  more.onclick = () => { shown = list.length; draw(); };
+  draw();
+  panel.append(ul, more);
+  return panel;
+}
+
+// ---------------- insights ----------------
+
+const LEVEL = { GOOD: C.green, WATCH: C.amber, CHECK: C.red, UNKNOWN: C.off };
+
+function infoCard(title, trailing, ...kids) {
+  return h('div', { class: 'card info' }, h('div', { class: 'info-head' }, h('h3', {}, title), trailing ? h('span', { class: 'chip' }, trailing) : null), ...kids);
+}
+
+function insightsSection() {
+  const ins = data.index.ins || {};
+  return h('section', { class: 'ins' },
+    h('div', { class: 'sec-head' }, h('h2', {}, 'Insights')),
+    h('div', { class: 'ins-grid' }, monthCard(), healthTrendCard(), tempCard(ins.temps || []), idleCard(ins.hotspots || [])));
+}
+
+function monthTotals(from, to) {
+  const ts = data.trips.filter(t => t.start_ms >= from && t.start_ms < to);
+  const km = ts.reduce((a, t) => a + t.dist_km, 0), l = ts.reduce((a, t) => a + tripLitres(t, data.f), 0);
+  return { n: ts.length, miles: km * MI_PER_KM, mpg: mpgOf(km, l), cost: ts.reduce((a, t) => a + tripCost(t, data.f), 0) };
+}
+
+function monthCard() {
+  const now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const p0 = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+  const cur = monthTotals(m0, Infinity), prev = monthTotals(p0, m0);
+  const name = ms => new Date(ms).toLocaleString('en-GB', { month: 'long' });
+  const delta = (a, b, fmt, goodUp) => {
+    if (!prev.n || !cur.n) return null;
+    const d = a - b; if (Math.abs(d) < 0.05) return h('small', { class: 'dim' }, ' same');
+    return h('small', { style: { color: (d > 0) === goodUp ? C.green : C.amber } }, ` ${d > 0 ? '▲' : '▼'} ${fmt(Math.abs(d))}`);
+  };
+  const cell = (k, v, d) => h('div', { class: 'mcell' }, h('div', { class: 'stat-k' }, k), h('div', { class: 'stat-v' }, v, d));
+  return infoCard(name(m0), cur.n ? `${cur.n} drive${cur.n === 1 ? '' : 's'}` : null,
+    cur.n ? h('div', { class: 'mgrid' },
+      cell('Miles', Fmt.miles(cur.miles), delta(cur.miles, prev.miles, Fmt.miles, true)),
+      cell('Average', Fmt.mpg(cur.mpg) + ' mpg', delta(cur.mpg, prev.mpg, v => v.toFixed(1), true)),
+      cell('Fuel cost', Fmt.money(cur.cost), delta(cur.cost, prev.cost, Fmt.money, false)))
+      : h('p', { class: 'dim small' }, 'No drives this month yet.'),
+    h('p', { class: 'dim small' }, prev.n ? `Compared with ${name(p0)}: ${Fmt.miles(prev.miles)} mi, ${Fmt.mpg(prev.mpg)} mpg, ${Fmt.money(prev.cost)}.`
+      : `No drives in ${name(p0)} to compare with.`));
+}
+
+function spark(name, pts, fmt, good, color) {
+  const row = h('div', { class: 'spark' }, h('div', { class: 'spark-head' }, h('span', { class: 'dim' }, name),
+    h('b', { style: { color: pts.length ? (pts[pts.length - 1] >= good[0] && pts[pts.length - 1] <= good[1] ? C.text : C.amber) : C.text } },
+      pts.length ? fmt(pts[pts.length - 1]) : '--')));
+  if (pts.length < 2) { row.append(h('div', { class: 'dim small' }, pts.length ? 'One reading so far.' : 'Recorded from your next drives.')); return row; }
+  const lo = Math.min(...pts, good[0]), hi = Math.max(...pts, good[1]), pad = (hi - lo) * 0.12 || 1;
+  const W = 300, H = 56, y = v => H - ((v - lo + pad) / (hi - lo + 2 * pad)) * H, x = i => (i / (pts.length - 1)) * W;
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', class: 'spark-svg' });
+  svg.append(s('rect', { x: 0, y: y(good[1]), width: W, height: y(good[0]) - y(good[1]), fill: C.green, 'fill-opacity': 0.08 }));
+  svg.append(s('polyline', { points: pts.map((v, i) => `${x(i)},${y(v)}`).join(' '), fill: 'none', stroke: color, 'stroke-width': 2,
+    'vector-effect': 'non-scaling-stroke', 'stroke-linejoin': 'round' }));
+  row.append(svg);
+  return row;
+}
+
+function healthTrendCard() {
+  const rows = data.trips.slice().reverse().map(t => t.ins?.health).filter(Boolean);
+  const pick = k => rows.map(r => r[k]).filter(v => v != null && isFinite(v));
+  const last = data.trips.find(t => t.ins?.levels)?.ins.levels;
+  const worst = last ? ['CHECK', 'WATCH', 'GOOD'].find(l => Object.values(last).includes(l)) : null;
+  return infoCard('Car health over time', worst === 'GOOD' ? 'All normal' : worst === 'WATCH' ? 'Keep an eye' : worst === 'CHECK' ? 'Worth checking' : null,
+    spark('Battery after parking', pick('restV'), v => v.toFixed(2) + ' V', [12.35, 13.2], C.blue),
+    spark('Fuel trim', pick('trimAvg'), v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%', [-8, 8], '#9FD4FF'),
+    spark('Warm-up to 80°C', pick('warmUpMin'), v => v.toFixed(1) + ' min', [0, 15], C.amber),
+    h('p', { class: 'dim small' }, 'One point per drive, oldest on the left. The green band is normal.'));
+}
+
+function tempCard(pts) {
+  if (pts.length < 3) return infoCard('MPG and outside temperature', null, h('p', { class: 'dim small' }, 'Needs a few more drives (1 mile or longer) that start from cold.'));
+  const sw = pts.reduce((a, p) => a + p.miles, 0);
+  const mx = pts.reduce((a, p) => a + p.miles * p.outsideC, 0) / sw, my = pts.reduce((a, p) => a + p.miles * p.mpg, 0) / sw;
+  const sxx = pts.reduce((a, p) => a + p.miles * (p.outsideC - mx) ** 2, 0), sxy = pts.reduce((a, p) => a + p.miles * (p.outsideC - mx) * (p.mpg - my), 0);
+  const b = sxx > 0 ? sxy / sxx : 0;
+  const tmin = Math.min(...pts.map(p => p.outsideC)), tmax = Math.max(...pts.map(p => p.outsideC));
+  const enough = pts.length >= 8 && tmax - tmin >= 4;
+  const T0 = tmin - 1, T1 = tmax + 1, M0 = Math.max(0, Math.min(...pts.map(p => p.mpg)) - 3), M1 = Math.max(...pts.map(p => p.mpg)) + 3;
+  const W = 320, H = 170, px = t => ((t - T0) / (T1 - T0)) * W, py = m => H - ((m - M0) / (M1 - M0)) * H;
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'scatter' });
+  for (let k = 0; k <= 3; k++) svg.append(s('line', { x1: 0, x2: W, y1: (H * k) / 3, y2: (H * k) / 3, stroke: C.surface2 }));
+  for (const p of pts) svg.append(s('circle', { cx: px(p.outsideC), cy: py(p.mpg), r: Math.min(3.5 + Math.sqrt(p.miles), 9), fill: mpgColor(p.mpg), 'fill-opacity': 0.85 }));
+  if (enough) svg.append(s('line', { x1: px(T0), y1: py(my + b * (T0 - mx)), x2: px(T1), y2: py(my + b * (T1 - mx)), stroke: C.chipText, 'stroke-width': 2, 'stroke-dasharray': '8 6' }));
+  return infoCard('MPG and outside temperature', null, svg,
+    h('div', { class: 'axis' }, h('span', {}, tmin.toFixed(0) + '°C'), h('span', {}, 'outside (approx.) · ' + M0.toFixed(0) + '–' + M1.toFixed(0) + ' mpg'), h('span', {}, tmax.toFixed(0) + '°C')),
+    h('p', { class: 'dim small' }, !enough ? 'Each dot is a drive, sized by distance. Once there are drives across a wider range of temperatures, this shows how much the cold costs you.'
+      : b > 0.05 ? `Every 5°C colder costs you about ${(b * 5).toFixed(1)} mpg. Cold engines and thicker oil take more fuel; it isn't your driving.`
+      : 'Temperature isn’t making much difference to your mpg so far.'));
+}
+
+function idleCard(spots) {
+  if (!spots.length) return infoCard('Where you idle most', null, h('p', { class: 'dim small' }, 'No idling spots yet.'));
+  const total = spots.reduce((a, s) => a + s.minutes, 0);
+  const mapEl = h('div', { class: 'map-box idle-map' });
+  const map = new TripMap(mapEl);
+  pageCleanup.push(() => map.destroy());
+  map.setSpots(spots.map(s => ({ lat: s.lat, lon: s.lon, w: s.minutes })));
+  let focus = null;
+  const rows = spots.slice(0, 5).map((s, i) => h('button', { class: 'spot', onclick: () => {
+    focus = focus === i ? null : i; map.focusSpot(focus); rows.forEach((r, j) => r.classList.toggle('on', j === focus));
+  } }, h('b', {}, String(i + 1)), h('span', { class: 'grow' }, `${s.minutes.toFixed(1)} min idling`),
+    h('span', { class: 'dim small' }, `on ${s.visits} trip${s.visits === 1 ? '' : 's'}`)));
+  return infoCard('Where you idle most', `${total.toFixed(0)} min in total`, mapEl,
+    h('p', { class: 'dim small' }, 'Engine running while stopped, grouped by place. Bigger circles mean more minutes. Tap a row to zoom in.'), ...rows);
 }
 
 // ---------------- trip / day detail ----------------
@@ -249,11 +381,10 @@ function statTiles(items, clicks = {}, active = null) {
   }));
 }
 
-function detailShell(title, back) {
+function detailShell(title) {
+  $sheetTitle.textContent = title;
   const body = h('div', { class: 'detail' });
-  $app.replaceChildren(h('div', { class: 'page detail-page' },
-    h('div', { class: 'head' }, h('a', { class: 'back', href: back, 'aria-label': 'Back' }, '←'), h('h1', { class: 'detail-title' }, title)),
-    body));
+  $sheetBody.replaceChildren(body);
   return body;
 }
 
@@ -261,7 +392,7 @@ function loadingInto(el) { el.replaceChildren(h('div', { class: 'dim pad' }, 'Lo
 
 async function tripView(id) {
   const t = data.trips.find(x => x.id === id);
-  const body = detailShell(t ? Fmt.date(t.start_ms) : 'Trip', '#/trips');
+  const body = detailShell(t ? Fmt.date(t.start_ms) : 'Trip');
   if (!t) { body.replaceChildren(h('p', { class: 'dim pad' }, 'This trip is not in the synced data.')); return; }
   loadingInto(body);
   let samples;
@@ -272,12 +403,14 @@ async function tripView(id) {
   const rv = routeView(body, samples, new Set());
   const coast = coastingShare(rv.points);
   const clutch = clutchShare(samples);
+  const tilesEl = h('div');
+  rv.stats.append(tilesEl, ...tripExtras(t));
   const renderStats = () => {
     const active = highlight === segs[0] ? 'Best ½ mile' : highlight === segs[1] && highlight ? 'Worst ½ mile' : null;
     const clicks = {};
     if (segs[0]) clicks['Best ½ mile'] = () => { highlight = highlight === segs[0] ? null : segs[0]; rv.setHighlight(highlight); renderStats(); };
     if (segs[1]) clicks['Worst ½ mile'] = () => { highlight = highlight === segs[1] ? null : segs[1]; rv.setHighlight(highlight); renderStats(); };
-    rv.stats.replaceChildren(statTiles([
+    tilesEl.replaceChildren(statTiles([
       ['Distance', Fmt.miles(tripMiles(t)) + ' mi'], ['Time', Fmt.dur(tripDuration(t))],
       ['Average', Fmt.mpg(tripMpg(t, f)) + ' mpg'], ['Cost', Fmt.money(tripCost(t, f))],
       ['Best ½ mile', Fmt.mpg(t.best_mpg) + ' mpg'], ['Worst ½ mile', Fmt.mpg(t.worst_mpg) + ' mpg'],
@@ -293,7 +426,7 @@ async function tripView(id) {
 
 async function dayView(day) {
   const lbl = dayLabel(day);
-  const body = detailShell(lbl + (lbl.length < 10 ? ' · ' + Fmt.dateShort(day) : ''), '#/trips');
+  const body = detailShell(lbl + (lbl.length < 10 ? ' · ' + Fmt.dateShort(day) : ''));
   const end = dayEnd(day);
   const trips = data.trips.filter(t => t.start_ms >= day && t.start_ms < end).sort((a, b) => a.start_ms - b.start_ms);
   if (!trips.length) { body.replaceChildren(h('p', { class: 'dim pad' }, 'No trips on this day.')); return; }
@@ -438,10 +571,73 @@ function overlapFocus(s, i) {
   return [a, b];
 }
 
+// ---------------- trip extras (from the phone's Insights) ----------------
+
+const GEAR_COLORS = ['#FF6B6B', '#FFB547', '#9FD4FF', '#4DA3FF', '#3FD07A'];
+const ordinal = g => ['1st', '2nd', '3rd', '4th', '5th'][g - 1] || g + 'th';
+
+function healthRow(name, value, note, level) {
+  return h('div', { class: 'hrow' }, h('i', { class: 'lvl', style: { background: LEVEL[level] || C.off } }),
+    h('div', { class: 'grow' }, h('div', { class: 'hrow-top' }, h('span', { class: 'dim' }, name), h('b', {}, value)),
+      note ? h('div', { class: 'dim small' }, note) : null));
+}
+
+function tripExtras(t) {
+  const ins = t.ins;
+  if (!ins) return [];
+  const out = [];
+  const hl = ins.health, lv = ins.levels;
+  if (hl && lv) {
+    const v = x => (x != null ? x.toFixed(1) + ' V' : null);
+    const parts = [hl.restV != null ? 'Parked ' + v(hl.restV) : null, hl.chargeAvgV != null ? 'Charging ' + v(hl.chargeAvgV) : null].filter(Boolean);
+    const batNote = {
+      CHECK: hl.restV != null && hl.restV < 12 ? 'Low after parking: the battery may be failing.' : 'Charging voltage out of range: the alternator should be checked.',
+      WATCH: 'A bit low. Short trips in winter drain it; watch the trend.', GOOD: 'Normal.', UNKNOWN: 'Not read on this drive.',
+    }[lv.battery];
+    const worst = ['CHECK', 'WATCH', 'GOOD'].find(l => Object.values(lv).includes(l));
+    const warmVal = hl.startedWarm ? 'Warm start' : hl.neverWarmed ? 'Never warm' : hl.warmUpMin != null ? hl.warmUpMin.toFixed(1) + ' min' : '--';
+    const warmNote = hl.startedWarm ? `Engine was already at ${hl.startCoolant.toFixed(0)}°C.`
+      : hl.neverWarmed ? `Stayed below 80°C (max ${hl.maxCoolant.toFixed(0)}°C). If this keeps happening the thermostat may be stuck open, which costs mpg.`
+      : hl.warmUpMin != null ? `To 80°C from ${hl.startCoolant.toFixed(0)}°C` + (ins.typicalWarm != null ? ` · usually ${ins.typicalWarm.toFixed(1)} min from a similar start` : '')
+        + (lv.warm === 'WATCH' ? '. Slower than usual: worth watching.' : '') : null;
+    const trimNote = { GOOD: 'How much the engine corrects its fuelling. Normal is within ±8%.',
+      WATCH: 'Higher than ideal. If it stays there, an air leak or sensor fault is possible.',
+      CHECK: (hl.trimAvg ?? 0) > 0 ? 'Running lean: commonly an air leak or a weak fuel pump. Worth a garage check.' : 'Running rich: often a leaking injector or a sensor fault. Worth a garage check.',
+      UNKNOWN: 'Not read on this drive.' }[lv.trim];
+    const mc = hl.maxCoolant;
+    out.push(infoCard('Car health', worst === 'GOOD' ? 'All normal' : worst === 'WATCH' ? 'Keep an eye' : worst === 'CHECK' ? 'Worth checking' : null,
+      healthRow('Battery', parts.join(' · ') || '--', batNote, lv.battery),
+      healthRow('Warm-up', warmVal, warmNote, lv.warm),
+      healthRow('Fuel trim', hl.trimAvg != null ? (hl.trimAvg >= 0 ? '+' : '') + hl.trimAvg.toFixed(1) + '%' : '--', trimNote, lv.trim),
+      healthRow('Hottest coolant', mc != null ? mc.toFixed(0) + '°C' : '--', null, mc == null ? 'UNKNOWN' : mc >= 110 ? 'CHECK' : mc >= 104 ? 'WATCH' : 'GOOD'),
+      hl.outsideC != null ? healthRow('Outside (approx.)', hl.outsideC.toFixed(0) + '°C', null, 'UNKNOWN') : null));
+  }
+  const g = ins.gears;
+  const total = g ? g.secs.reduce((a, b) => a + b, 0) : 0;
+  if (g && total > 30) {
+    const top = g.secs.indexOf(Math.max(...g.secs)) + 1;
+    out.push(infoCard('Gears', 'Mostly ' + ordinal(top),
+      h('div', { class: 'gearbar' }, g.secs.map((x, i) => x > 0 ? h('i', { style: { flex: x, background: GEAR_COLORS[i] }, title: ordinal(i + 1) }) : null)),
+      h('div', { class: 'gears' }, g.secs.map((x, i) => h('div', {}, h('b', { style: { color: GEAR_COLORS[i] } }, ordinal(i + 1)), h('span', {}, ((x / total) * 100).toFixed(0) + '%')))),
+      g.avgUpshiftRpm != null ? h('p', { class: 'dim small' }, `Changed up at about ${Math.round(g.avgUpshiftRpm).toLocaleString('en-GB')} rpm on average (${g.upshifts} changes).`) : null));
+  }
+  const others = (ins.sameRoute || []).map(id => data.trips.find(x => x.id === id)).filter(Boolean);
+  if (others.length) {
+    const f = data.f, all = [t, ...others].sort((a, b) => tripMpg(b, f) - tripMpg(a, f));
+    const rank = all.indexOf(t) + 1, avg = all.reduce((a, x) => a + tripMpg(x, f), 0) / all.length, me = tripMpg(t, f);
+    out.push(infoCard('Same route', `${ordinal(rank)} of ${all.length}`,
+      h('p', { class: 'dim small' }, `You've driven this route ${all.length} times. Average ${avg.toFixed(1)} mpg; this run ${me >= avg ? 'beat it by ' + (me - avg).toFixed(1) : 'was ' + (avg - me).toFixed(1) + ' below'}.`),
+      ...all.slice(0, 6).map(o => h(o === t ? 'div' : 'a', { class: 'rrow' + (o === t ? ' on' : ''), href: o === t ? null : '#/trip/' + o.id },
+        h('span', { class: 'grow' }, Fmt.date(o.start_ms) + (o === t ? '  (this)' : '')), h('span', { class: 'dim small' }, Fmt.dur(tripDuration(o))),
+        h('b', { style: { color: mpgColor(tripMpg(o, f)) } }, Fmt.mpg(tripMpg(o, f)) + ' mpg')))));
+  }
+  return out;
+}
+
 // ---------------- setup & start ----------------
 
 function setupView(msg) {
-  $nav.hidden = true;
+  document.getElementById('top').hidden = true; closeSheet();
   $app.replaceChildren(h('div', { class: 'page setup' },
     h('h1', {}, 'MiiLog'),
     h('div', { class: 'card pad' },
@@ -454,7 +650,7 @@ async function refresh(manual) {
   try {
     await loadIndex(true);
     if (manual) toast('Up to date');
-    route();
+    renderPage(); route();
   } catch (e) {
     if (e.message === 'wrong-key') setupView('This device has an old key. Scan the setup code again.');
     else if (e.message === 'not-found') setupView('No synced data yet. On the phone, open Settings → Web app → Sync now.');
@@ -468,7 +664,6 @@ async function start() {
   const fresh = await takeKeyFromUrl();
   key = await loadKey();
   if (!key) return setupView();
-  $nav.hidden = false;
   try { await loadIndex(true); }
   catch (e) {
     if (e.message === 'wrong-key') return setupView('This device has an old key. Scan the setup code again.');
@@ -476,7 +671,7 @@ async function start() {
     return setupView('Could not load your data: ' + e.message);
   }
   if (fresh) toast('This device is set up');
-  route();
+  renderPage(); route();
 }
 
 window.addEventListener('hashchange', () => { if (location.hash.startsWith('#k=')) { start(); return; } if (data) route(); });
@@ -486,4 +681,8 @@ document.getElementById('forget').addEventListener('click', async e => {
   if (!confirm('Remove the key from this device? You will need to scan the setup code again.')) return;
   await forgetKey(); key = null; data = null; setupView('Key removed from this device.');
 });
+document.getElementById('reload').addEventListener('click', () => refresh(true));
+document.getElementById('sheet-close').addEventListener('click', leaveSheet);
+$sheet.querySelector('.sheet-bg').addEventListener('click', leaveSheet);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$sheet.hidden) leaveSheet(); });
 start();
