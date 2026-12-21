@@ -18,12 +18,23 @@
 <title>MiiLog</title>
 </head>
 <body>
+<header id="top" hidden>
+  <div class="top-in">
+    <img src="icon.svg" alt="" class="logo"><span class="brand">MiiLog</span>
+    <span id="synced" class="dim small synced"></span>
+    <span class="grow"></span>
+    <button id="reload" class="icon-btn" title="Reload" aria-label="Reload">↻</button>
+    <a href="#" id="forget" class="forget" title="Remove the key from this device">Forget</a>
+  </div>
+</header>
 <main id="app"><div class="page"><p class="dim pad">Loading…</p></div></main>
-<nav id="nav" hidden>
-  <a href="#/trips" data-tab="trips"><span class="nav-ico">☰</span>Trips</a>
-  <a href="#/" data-tab="dash"><span class="nav-ico">⌂</span>Dashboard</a>
-  <a href="#" id="forget" class="nav-forget" title="Remove the key from this device"><span class="nav-ico">⎋</span>Forget</a>
-</nav>
+<div id="sheet" hidden>
+  <div class="sheet-bg"></div>
+  <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-head"><button id="sheet-close" class="icon-btn" aria-label="Close">✕</button><h1 id="sheet-title"></h1></div>
+    <div id="sheet-body"></div>
+  </div>
+</div>
 <div id="toast" role="status"></div>
 <script type="module" src="js/app.js"></script>
 </body>
